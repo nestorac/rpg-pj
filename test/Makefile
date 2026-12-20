@@ -1,17 +1,21 @@
-# Makefile para generar la ficha PDF rellenada
+# Makefile para generar fichas PDF rellenadas a partir de los Markdown en fichas/
 # Uso: make pdf
 
 PDF_ORIGEN = ficha.pdf
-PDF_SALIDA = out/ficha_rellenada.pdf
 SCRIPT = rellenar.py
+FICHAS_DIR = fichas
+OUT_DIR = out
+
+FICHAS_MD = $(wildcard $(FICHAS_DIR)/*.md)
+PDFS = $(patsubst $(FICHAS_DIR)/%.md,$(OUT_DIR)/%.pdf,$(FICHAS_MD))
 
 .PHONY: pdf clean
 
-pdf: $(PDF_SALIDA)
+pdf: $(PDFS)
 
-$(PDF_SALIDA): $(PDF_ORIGEN) $(SCRIPT)
-	mkdir -p out
-	python3 $(SCRIPT) $(PDF_ORIGEN) $(PDF_SALIDA)
+$(OUT_DIR)/%.pdf: $(FICHAS_DIR)/%.md $(SCRIPT) $(PDF_ORIGEN)
+	@mkdir -p $(OUT_DIR)
+	python3 $(SCRIPT) $< $@
 
 clean:
-	rm -rf out/
+	rm -rf $(OUT_DIR)/

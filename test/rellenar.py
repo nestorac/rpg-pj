@@ -1,81 +1,131 @@
 #!/usr/bin/env python3
-"""Rellena la ficha PDF de D&D 5e a partir de datos de ejemplo."""
+"""Rellena la ficha PDF de D&D 5e a partir de un archivo Markdown."""
 
+import re
+import sys
+from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import BooleanObject, NameObject
 
-# Datos de la ficha de prueba (Thorin)
-DATOS = {
-    "CharacterName": "Thorin Hacha de Piedra",
-    "PlayerName": "Néstor",
-    "ClassLevel": "Guerrero 3",
-    "Background": "Soldado",
-    "Race ": "Enano",
-    "Alignment": "Legal Bueno",
-    "XP": "900",
-    "ProfBonus": "+2",
-    "STRscore": "16",
-    "STRbonus": "+3",
-    "DEXscore": "12",
-    "DEXbonus": "+1",
-    "CONscore": "16",
-    "CONbonus": "+3",
-    "INTscore": "10",
-    "INTbonus": "+0",
-    "WISscore": "13",
-    "WISbonus": "+1",
-    "CHAscore": "8",
-    "CHAbonus": "-1",
-    "AC": "16",
-    "Initiative": "+1",
-    "Speed": "25",
-    "HPMax": "28",
-    "HPCurrent": "28",
-    "HDTotal": "3d10",
-    "PersonalityTraits ": "Soy siempre educado y respetuoso, especialmente con los ancianos.",
-    "Ideals": "Deber. Es mi deber proteger a los míos.",
-    "Bonds": "Lucharé hasta el final por mi clan y por la montaña.",
-    "Flaws": "Confío demasiado en mi fuerza y subestimo a los rivales astutos.",
-    "Features and Traits": "Competencias: Armaduras ligeras, medias y pesadas; escudos; armas simples y marciales; herramientas de herrero.\nIdiomas: Común, Enano.",
-    "Equipment": "Hacha de batalla\nHacha de mano\nBallesta ligera + 20 virotes\nCota de malla\nEscudo\nMochila de explorador\nHerramientas de herrero\n15 mo",
-    "CharacterAppearance": "Enano de mediana edad, barba trenzada con anillos de hierro, cicatriz en la ceja izquierda.",
-    "Backstory": "Thorin sirvió como soldado en la guardia de su clan durante años. Tras una emboscada orca en la que perdió a varios compañeros, juró no volver a subestimar a sus enemigos.",
-    "Allies": "Clan de la Roca Roja\nCompañeros de armas de la última campaña",
-    # Habilidades (valores)
-    "Athletics": "+5",
-    "Perception": "+3",
-    "Passive": "13",
-    # Ataques (simplificado)
-    "Wpn Name": "Hacha de batalla",
-    "Wpn1 AtkBonus": "+5",
-    "Wpn1 Damage": "1d8+3 cortante",
-    "Wpn Name 2": "Hacha de mano",
-    "Wpn2 AtkBonus": "+5",
-    "Wpn2 Damage": "1d6+3 cortante",
-}
+def extraer_campo(texto, etiqueta):
+    """Extrae el valor de un campo en formato **Etiqueta:** valor"""
+    patron = rf"\*\*{re.escape(etiqueta)}:\*\*\s*(.+)"
+    m = re.search(patron, texto)
+    return m.group(1).strip() if m else ""
 
-def rellenar(pdf_entrada, pdf_salida):
+def extraer_tabla_caracteristicas(texto):
+    """Extrae puntuaciones y modificadores de la tabla de características."""
+    datos = {}
+    # Busca líneas de la tabla
+    lineas = re.findall(r"^\|\s*(\w+)\s*\|\s*(\d+)\s*\|\s*([+-]?\d+)\s*\|", texto, re.M)
+    mapa = {
+        "Fuerza": ("STRscore", "STRbonus"),
+        "Destreza": ("DEXscore", "DEXbonus"),
+        "Constitución": ("CONscore", "CONbonus"),
+        "Inteligencia": ("INTscore", "INTbonus"),
+        "Sabiduría": ("WISscore", "WISbonus"),
+        "Carisma": ("CHAscore", "CHAbonus"),
+    }
+    for nombre, score, mod in lineas:
+        if nombre in mapa:
+            skey, mkey = mapa[nombre]
+            datos[skey] = score
+            datos[mkey] = mod if mod.startswith(("+", "-")) else f"+{mod}"
+    return datos
+
+def parsear_md(ruta_md):
+    texto = Path(ruta_md).read_text(encoding="utf-8")
+    datos = {}
+
+    # Campos básicos
+    datos["CharacterName"] = extraer_campo(texto, "Nombre del personaje")
+    datos["PlayerName"] = extraer_campo(texto, "Nombre del jugador")
+    datos["ClassLevel"] = extraer_campo(texto, "Clase y nivel")
+    datos["Background"] = extraer_campo(texto, "Trasfondo")
+    datos["Race "] = extraer_campo(texto, "Raza")
+    datos["Alignment"] = extraer_campo(texto, "Alineamiento")
+    datos["XP"] = extraer_campo(texto, "Puntos de experiencia")
+    datos["ProfBonus"] = extraer_campo(texto, "Bonificador por competencia")
+
+    # Características
+    datos.update(extraer_tabla_caracteristicas(texto))
+
+    # Combate
+    datos["AC"] = extraer_campo(texto, "Clase de armadura").split()[0] if extraer_campo(texto, "Clase de armadura") else ""
+    datos["Initiative"] = extraer_campo(texto, "Iniciativa")
+    datos["Speed"] = extraer_campo(texto, "Velocidad").split()[0] if extraer_campo(texto, "Velocidad") else ""
+    datos["HPMax"] = extraer_campo(texto, "Puntos de golpe máximos")
+    datos["HPCurrent"] = extraer_campo(texto, "Puntos de golpe actuales")
+    datos["HDTotal"] = extraer_campo(texto, "Dados de golpe")
+
+    # Rasgos
+    datos["PersonalityTraits "] = extraer_campo(texto, "Rasgos de personalidad")
+    datos["Ideals"] = extraer_campo(texto, "Ideales")
+    datos["Bonds"] = extraer_campo(texto, "Vínculos")
+    datos["Flaws"] = extraer_campo(texto, "Defectos")
+
+    # Textos largos
+    m = re.search(r"## Otras competencias e idiomas\n\n(.*?)(?=\n##|\n---|\Z)", texto, re.S)
+    if m:
+        datos["Features and Traits"] = m.group(1).strip()
+
+    m = re.search(r"## Equipo\n\n(.*?)(?=\n##|\n---|\Z)", texto, re.S)
+    if m:
+        datos["Equipment"] = m.group(1).strip().replace("- ", "")
+
+    m = re.search(r"## Aspecto del personaje\n\n(.*?)(?=\n##|\n---|\Z)", texto, re.S)
+    if m:
+        datos["CharacterAppearance"] = m.group(1).strip()
+
+    m = re.search(r"## Historia del personaje\n\n(.*?)(?=\n##|\n---|\Z)", texto, re.S)
+    if m:
+        datos["Backstory"] = m.group(1).strip()
+
+    m = re.search(r"## Aliados y organizaciones\n\n(.*?)(?=\n##|\n---|\Z)", texto, re.S)
+    if m:
+        datos["Allies"] = m.group(1).strip().replace("- ", "")
+
+    # Percepción pasiva
+    m = re.search(r"\*\*Sabiduría \(Percepción\) pasiva:\*\*\s*(\d+)", texto)
+    if m:
+        datos["Passive"] = m.group(1)
+
+    # Habilidades básicas (Athletics y Perception como ejemplo)
+    m = re.search(r"Atletismo \(Fue\):\s*([+-]\d+)", texto)
+    if m:
+        datos["Athletics"] = m.group(1)
+    m = re.search(r"Percepción \(Sab\):\s*([+-]\d+)", texto)
+    if m:
+        datos["Perception"] = m.group(1)
+
+    return datos
+
+def rellenar(pdf_entrada, pdf_salida, datos):
     reader = PdfReader(pdf_entrada)
     writer = PdfWriter()
     writer.append(reader)
 
-    # Rellenar campos
     for page in writer.pages:
-        writer.update_page_form_field_values(page, DATOS)
+        writer.update_page_form_field_values(page, datos)
 
-    # Asegurar que los valores se muestren
     if "/AcroForm" in writer._root_object:
         writer._root_object["/AcroForm"].update(
             {NameObject("/NeedAppearances"): BooleanObject(True)}
         )
 
+    Path(pdf_salida).parent.mkdir(parents=True, exist_ok=True)
     with open(pdf_salida, "wb") as f:
         writer.write(f)
     print(f"PDF rellenado guardado en: {pdf_salida}")
 
 if __name__ == "__main__":
-    import sys
     if len(sys.argv) != 3:
-        print("Uso: rellenar.py <entrada.pdf> <salida.pdf>")
+        print("Uso: rellenar.py <ficha.md> <salida.pdf>")
         sys.exit(1)
-    rellenar(sys.argv[1], sys.argv[2])
+
+    md_path = sys.argv[1]
+    pdf_out = sys.argv[2]
+    pdf_in = Path(__file__).parent / "ficha.pdf"
+
+    datos = parsear_md(md_path)
+    rellenar(str(pdf_in), pdf_out, datos)
