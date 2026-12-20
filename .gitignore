@@ -1,0 +1,4 @@
+# Generated outputs
+test/out/
+*.pyc
+__pycache__/
